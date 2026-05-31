@@ -7,6 +7,9 @@ import 'package:audioplayers/audioplayers.dart';
 import 'dart:async';
 
 import '../../services/live_sensor_service.dart';
+import '../../services/weather_service.dart';
+import '../../services/weather_hold_service.dart';
+import 'irrigation_log_screen.dart';
 
 import '../../core/app_localizations.dart';
 import '../../core/theme.dart';
@@ -85,6 +88,12 @@ class _IrrigationScreenState extends State<IrrigationScreen>
   int _currentSoil = 0;
 String _lastPumpOn = 'Never';
 
+  // Weather context
+  WeatherData? _weatherData;
+  RainPrediction? _irrigationRainPrediction;
+  IrrigationAdvice? _irrigationAdvice;
+  HoldStatus? _holdStatus;
+
   // Optimistic command tracking — prevents hardware listener from reverting
   // the UI before ESP32 catches up
   bool _commandPending = false;
@@ -122,6 +131,7 @@ String _lastPumpOn = 'Never';
         _loadIrrigationRules();
         _loadPumpStatus();
         _subscribeToCropName(cropData.cropId);
+        _fetchWeatherContext();
       } else {
         setState(() {
           _selectedCropId = null;
@@ -143,6 +153,56 @@ String _lastPumpOn = 'Never';
       _loadPumpStatus();
       _subscribeToCropName(currentSelection.cropId);
     }
+
+    _fetchWeatherContext();
+  }
+
+  Future<void> _fetchWeatherContext() async {
+    try {
+      final weatherService = WeatherService();
+      final holdService = WeatherHoldService();
+
+      final results = await Future.wait([
+        weatherService.getCurrentWeather(),
+        weatherService.getRainPrediction(),
+      ]);
+      final weather = results[0] as WeatherData?;
+      final rain = results[1] as RainPrediction?;
+
+      IrrigationAdvice? advice;
+      if (weather != null) {
+        advice = await weatherService.getIrrigationAdvice(
+          currentSoilMoisture: _currentSoil,
+        );
+      }
+
+      // Auto hold / release logic
+      HoldStatus? holdStatus;
+      if (_selectedCropId != null && _selectedDeviceId != null) {
+        final prob = rain?.probability ?? 0;
+        if (rain?.willRain == true && prob >= 60) {
+          await holdService.checkAndApplyHold(
+            deviceId: _selectedDeviceId!,
+            cropId: _selectedCropId!,
+          );
+        } else if (prob < 40) {
+          await holdService.checkAndReleaseHold(
+            deviceId: _selectedDeviceId!,
+            cropId: _selectedCropId!,
+          );
+        }
+        holdStatus = await holdService.getHoldStatus(_selectedCropId!);
+      }
+
+      if (mounted) {
+        setState(() {
+          _weatherData = weather;
+          _irrigationRainPrediction = rain;
+          _irrigationAdvice = advice;
+          _holdStatus = holdStatus;
+        });
+      }
+    } catch (_) {}
   }
 
   void _onTabChanged() {
@@ -463,6 +523,10 @@ String _lastPumpOn = 'Never';
           // Last Run & Tank Level (Live from RTDB)
           _buildQuickStats(l10n),
           const SizedBox(height: 24),
+
+          // Weather advisory
+          _buildWeatherBanner(),
+          if (_weatherData != null) const SizedBox(height: 16),
 
           // Warning Card
           _buildWarningCard(),
@@ -790,6 +854,164 @@ String _lastPumpOn = 'Never';
     );
   }
 
+  /// Weather advisory banner — shown in both tabs when weather data is available
+  Widget _buildWeatherBanner() {
+    // Hold active — show dedicated hold banner
+    if (_holdStatus != null) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1565C0).withOpacity(0.12),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFF42A5F5).withOpacity(0.4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.pause_circle_outline, size: 20, color: Color(0xFF42A5F5)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Auto-irrigation paused',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: ThemeColors.textPrimary(context),
+                    ),
+                  ),
+                ),
+                if (_holdStatus!.startedAt != null)
+                  Text(
+                    _holdStatus!.durationLabel,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF42A5F5)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${_holdStatus!.reason} — ESP32 will not trigger pump until rain clears.',
+              style: TextStyle(
+                fontSize: 12,
+                color: ThemeColors.textSecondary(context).withOpacity(0.65),
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: () async {
+                if (_selectedDeviceId == null || _selectedCropId == null) return;
+                await WeatherHoldService().manualRelease(
+                  deviceId: _selectedDeviceId!,
+                  cropId: _selectedCropId!,
+                );
+                if (mounted) setState(() => _holdStatus = null);
+                _fetchWeatherContext();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF42A5F5).withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFF42A5F5).withOpacity(0.4)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.play_circle_outline, size: 14, color: Color(0xFF42A5F5)),
+                    SizedBox(width: 6),
+                    Text(
+                      'Release hold manually',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF42A5F5), fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_weatherData == null) return const SizedBox.shrink();
+
+    final rain = _irrigationRainPrediction;
+    final advice = _irrigationAdvice;
+    final isRainy = _weatherData!.isRaining || (rain?.willRain == true && (rain?.probability ?? 0) >= 60);
+
+    Color bannerColor;
+    Color borderColor;
+    IconData bannerIcon;
+    Color iconColor;
+    String title;
+    String subtitle;
+
+    if (isRainy) {
+      bannerColor = const Color(0xFF1565C0).withOpacity(0.12);
+      borderColor = const Color(0xFF42A5F5).withOpacity(0.4);
+      bannerIcon = Icons.water_drop_outlined;
+      iconColor = const Color(0xFF42A5F5);
+      title = rain?.willRain == true && !_weatherData!.isRaining
+          ? 'Rain Expected — ${rain!.probability}% probability'
+          : 'Currently Raining';
+      subtitle = advice?.reason ?? 'Consider skipping or delaying irrigation.';
+    } else if (_weatherData!.temperature > 35) {
+      bannerColor = const Color(0xFFE65100).withOpacity(0.1);
+      borderColor = const Color(0xFFFF7043).withOpacity(0.4);
+      bannerIcon = Icons.wb_sunny_outlined;
+      iconColor = const Color(0xFFFF7043);
+      title = 'High Temperature — ${_weatherData!.temperature.toStringAsFixed(1)}°C';
+      subtitle = advice?.reason ?? 'Moisture evaporates faster. Monitor soil levels closely.';
+    } else {
+      bannerColor = AppColors.primary.withOpacity(0.08);
+      borderColor = AppColors.primary.withOpacity(0.2);
+      bannerIcon = Icons.cloud_outlined;
+      iconColor = AppColors.primary;
+      title = '${_weatherData!.description[0].toUpperCase()}${_weatherData!.description.substring(1)} · ${_weatherData!.temperature.toStringAsFixed(1)}°C';
+      subtitle = advice?.reason ?? 'Weather conditions are normal.';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: bannerColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Icon(bannerIcon, size: 22, color: iconColor),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: ThemeColors.textPrimary(context),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: ThemeColors.textSecondary(context).withOpacity(0.65),
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// ------------------------------------------------
   /// AUTO TAB
   /// ------------------------------------------------
@@ -805,7 +1027,11 @@ String _lastPumpOn = 'Never';
 
           // How it works info card
           _buildAutoHowItWorksCard(l10n),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
+
+          // Weather advisory
+          _buildWeatherBanner(),
+          if (_weatherData != null) const SizedBox(height: 24),
 
           // Automation Rules Title
           Text(
@@ -836,6 +1062,52 @@ String _lastPumpOn = 'Never';
 
           // Turn Off Auto Mode Button
           _buildTurnOffAutoButton(l10n),
+          const SizedBox(height: 16),
+
+          // Weather Hold Log button
+          GestureDetector(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const IrrigationLogScreen()),
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: BoxDecoration(
+                color: ThemeColors.surface(context),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: ThemeColors.border(context)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.history, size: 20, color: ThemeColors.textSecondary(context).withOpacity(0.6)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Weather Hold Log',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: ThemeColors.textPrimary(context),
+                          ),
+                        ),
+                        Text(
+                          'See when auto-irrigation was paused due to rain',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: ThemeColors.textSecondary(context).withOpacity(0.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, size: 20, color: ThemeColors.textSecondary(context).withOpacity(0.4)),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

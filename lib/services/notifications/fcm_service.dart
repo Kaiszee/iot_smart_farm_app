@@ -65,7 +65,7 @@ class FCMService {
 
   /// Initialize local notifications plugin
   Future<void> _initializeLocalNotifications() async {
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings('@drawable/ic_notification');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
@@ -183,6 +183,7 @@ class FCMService {
       channelDescription: _getChannelDescription(channelId),
       importance: importance,
       priority: priority,
+      icon: '@drawable/ic_notification',
       playSound: true,
       enableVibration: severity == 'critical' || severity == 'warning',
       styleInformation: notification.body != null
@@ -263,6 +264,7 @@ class FCMService {
       channelDescription: _getChannelDescription(channelId),
       importance: importance,
       priority: priority,
+      icon: '@drawable/ic_notification',
       playSound: true,
       enableVibration: severity == NotificationSeverity.critical ||
           severity == NotificationSeverity.warning,

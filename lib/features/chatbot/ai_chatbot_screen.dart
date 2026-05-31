@@ -8,6 +8,7 @@ import '../../core/app_localizations.dart';
 import '../../services/claude_service.dart';
 import '../../services/rtdb_service.dart';
 import '../../services/selected_crop_service.dart';
+import '../../services/weather_service.dart';
 import '../navigation/main_navigation.dart';
 
 /// ------------------------------------------------------------
@@ -277,6 +278,19 @@ class _AiChatbotScreenState extends State<AiChatbotScreen> {
       } catch (_) {}
     }
 
+    // ── Weather: current conditions + rain prediction ──
+    WeatherData? weatherData;
+    RainPrediction? rainPrediction;
+    try {
+      final weatherService = WeatherService();
+      final weatherResults = await Future.wait([
+        weatherService.getCurrentWeather(),
+        weatherService.getRainPrediction(),
+      ]);
+      weatherData = weatherResults[0] as WeatherData?;
+      rainPrediction = weatherResults[1] as RainPrediction?;
+    } catch (_) {}
+
     return _FarmContext(
       sensorData: sensorData,
       sensorHealth: sensorHealth,
@@ -285,6 +299,8 @@ class _AiChatbotScreenState extends State<AiChatbotScreen> {
       userCrops: userCrops,
       irrigationRule: irrigationRule,
       cropThreshold: cropThreshold,
+      weatherData: weatherData,
+      rainPrediction: rainPrediction,
     );
   }
 
@@ -310,14 +326,20 @@ class _AiChatbotScreenState extends State<AiChatbotScreen> {
           ? 'Mode: ${ctx.irrigationRule!['mode'] ?? 'unknown'}'
           : 'No irrigation rules set';
 
+      final weatherLine = ctx.weatherData != null
+          ? '${ctx.weatherData!.description} · ${ctx.weatherData!.temperature.toStringAsFixed(1)}°C · ${ctx.weatherData!.humidity}% humidity'
+              '${(ctx.rainPrediction?.willRain ?? false) ? ' · 🌧 Rain ${ctx.rainPrediction!.probability}% likely' : ''}'
+          : 'Weather unavailable';
+
       _chatMessages.add({
         'role': 'assistant',
-        'text': 'Hello! I\'m your AI farm advisor. I have access to your live sensor data and farm records.\n\n'
+        'text': 'Hello! I\'m your AI farm advisor. I have access to your live sensor data, farm records, and current weather.\n\n'
             '**Device:** $statusLabel\n'
             '**Crop focus:** $_selectedCrop | $cropLine\n\n'
             '**Live Readings:**\n'
             '• Soil: $soil% | pH: $ph | Temp: $temp°C\n'
             '• Humidity: $humidity% | Tank: $tank% | Pump: $pump\n\n'
+            '**Weather:** $weatherLine\n\n'
             '**Irrigation:** $irrigLine\n\n'
             'Ask me anything about your crop, sensors, or irrigation — I\'ll only answer based on your actual data.',
       });
@@ -359,6 +381,8 @@ class _AiChatbotScreenState extends State<AiChatbotScreen> {
         userCrops: ctx.userCrops,
         irrigationRule: ctx.irrigationRule,
         cropThreshold: ctx.cropThreshold,
+        weatherData: ctx.weatherData,
+        rainPrediction: ctx.rainPrediction,
       );
       setState(() {
         _chatMessages.add({'role': 'assistant', 'text': reply});
@@ -1477,6 +1501,8 @@ class _FarmContext {
   final List<Map<String, dynamic>> userCrops;
   final Map<String, dynamic>? irrigationRule;
   final Map<String, dynamic>? cropThreshold;
+  final WeatherData? weatherData;
+  final RainPrediction? rainPrediction;
 
   _FarmContext({
     required this.sensorData,
@@ -1486,6 +1512,8 @@ class _FarmContext {
     this.userCrops = const [],
     this.irrigationRule,
     this.cropThreshold,
+    this.weatherData,
+    this.rainPrediction,
   });
 
   factory _FarmContext.empty() => _FarmContext(
