@@ -34,12 +34,14 @@ A Flutter mobile application for real-time IoT farm monitoring, intelligent irri
 | Feature | Description |
 |---|---|
 | Real-Time Dashboard | Live sensor readings streamed via Firebase RTDB with per-sensor health indicators |
-| Irrigation Control | Manual pump toggle + AI-threshold auto-irrigation mode with optimistic UI |
-| AI Crop Advisor | Claude-powered chatbot with live sensor context, suggested questions, markdown replies |
+| Irrigation Control | Manual pump toggle + AI-threshold auto-irrigation mode + weather-aware hold banner with advisory |
+| AI Crop Advisor | Claude-powered chatbot with live sensor + weather context, suggested questions, markdown replies |
 | Crop Thresholds | FAO-56 sourced optimal ranges (soil, pH, temp, humidity) per crop type |
 | Weather Forecast | OpenWeatherMap hourly + weekly forecast pinned to farm GPS location |
 | Crop Management | Multi-crop support, device claiming (AGR code entry), crop profile editing |
-| Push Notifications | FCM alerts for device offline, sensor breaches, pump overtime, extreme weather |
+| Weather-Aware Irrigation | Auto-pauses irrigation when rain ≥60% expected; restores when rain clears. Logs every hold/release event with duration saved |
+| Weather Hold Log | History screen showing each hold event, reason, soil min, and total irrigation time saved |
+| Push Notifications | FCM alerts for soil moisture (4 states), pH, temperature, humidity (device sensor), and rain (3 triggers: now / soon / today) |
 | Notification Inbox | Tabbed feed: All / Critical / Devices / Water / Crops / Weather / System / Archived |
 | Farm Location | GPS pin-drop on interactive map (flutter_map + OpenStreetMap tiles) |
 | Sensor Analytics | Historical sensor graphs per reading type |
@@ -222,10 +224,10 @@ The platform has two distinct roles — **Admin** (device seller / platform oper
 │    │    └─ Full sensor cards + historical graph per reading type     │
 │    │                                                                 │
 │    └─ Push Notifications (FCM)                                       │
-│         ├─ Sensor breach (soil too dry / pH out of range)           │
-│         ├─ Device went offline                                       │
-│         ├─ Pump running too long                                     │
-│         └─ Extreme weather alert                                     │
+│         ├─ Soil critically dry / low / over-saturated               │
+│         ├─ pH out of range, high/low temperature, humidity          │
+│         ├─ Device offline, sensor failure                           │
+│         └─ Rain now / rain soon (≥60% / 3h) / rain today (≥50%)    │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │
 ┌──────────────────────────────▼──────────────────────────────────────┐
@@ -237,8 +239,12 @@ The platform has two distinct roles — **Admin** (device seller / platform oper
 │    │         └─ ESP32 reads command → activates/deactivates pump     │
 │    │                                                                 │
 │    └─ Auto Mode                                                      │
-│         └─ Set soil_min / soil_max thresholds (from AI or manual)   │
-│              └─ ESP32 checks thresholds → triggers pump autonomously │
+│         ├─ Set soil_min / soil_max thresholds (from AI or manual)   │
+│         │    └─ ESP32 checks thresholds → triggers pump autonomously │
+│         ├─ Weather banner — shows rain advisory or hold status       │
+│         └─ Weather Hold — auto-pauses if rain ≥60% expected          │
+│              └─ Restores original threshold when rain clears          │
+│                   └─ Hold history viewable in Weather Hold Log        │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │
 ┌──────────────────────────────▼──────────────────────────────────────┐
@@ -299,7 +305,7 @@ ADMIN PANEL                              FARMER APP
 | Dashboard | Live sensor tiles, weather widget, pump quick-action, device status |
 | Sensors | Full sensor cards with analytics graph history |
 | Irrigation | Manual pump tab + Auto threshold rules tab |
-| AI Assistant | Crop threshold cards, Apply to Irrigation CTA, AI chat bottom sheet |
+| AI Assistant | Crop threshold cards, Apply to Irrigation CTA, AI chat with live sensor + weather context |
 | More | Profile, Farm Details, Farm Location, Notifications, Preferences, Support |
 
 ---
@@ -414,7 +420,9 @@ Flash to `ESP32 Dev Module` via Arduino IDE.
 
 ## AI Advisor
 
-Uses **Claude API (claude-haiku-4-5-20251001)** with live sensor context injected before each conversation. The model receives current crop type, soil moisture, pH, temperature, humidity, water level, and pump status — enabling responses grounded in actual farm conditions.
+Uses **Claude API (claude-haiku-4-5-20251001)** with live sensor and weather context injected before each conversation. The model receives current crop type, soil moisture, pH, temperature, humidity, water level, pump status, current weather conditions, and rain forecast — enabling responses grounded in actual farm and weather conditions.
+
+The system prompt uses a two-block caching strategy: the static block (app guide + rules) is cached via Anthropic's prompt caching API to reduce token costs; the dynamic block (live sensor + weather data) is sent fresh each request.
 
 Suggested questions are crop-specific and auto-sent on tap. Responses are rendered as rich text (bold, bullets, headings) via a custom markdown parser.
 
@@ -435,6 +443,7 @@ Suggested questions are crop-specific and auto-sent on tap. Responses are render
 | `support_tickets/{id}` | Support ticket headers |
 | `support_tickets/{id}/messages` | Per-ticket chat messages |
 | `crop_thresholds/{crop}` | Global optimal sensor ranges per crop type |
+| `weather_hold_logs/{uid}/entries` | Log of every weather hold and release event per user |
 
 ---
 
