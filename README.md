@@ -104,6 +104,194 @@ Install
 
 ---
 
+## Roles & Relationship
+
+The platform has two distinct roles — **Admin** (device seller / platform operator) and **Farmer** (end user). They operate on separate apps but their actions are deeply connected through Firebase.
+
+```
+╔══════════════════════════════╗          ╔══════════════════════════════╗
+║         ADMIN                ║          ║         FARMER               ║
+║   (Web Admin Panel)          ║          ║   (AgroEzuran Mobile App)    ║
+╠══════════════════════════════╣          ╠══════════════════════════════╣
+║                              ║          ║                              ║
+║  SETUP PHASE                 ║          ║  ONBOARDING PHASE            ║
+║  ─────────────               ║          ║  ────────────────            ║
+║  · Generate AGR-XXXX-XXXX   ║─────────▶║  · Enter AGR code to claim  ║
+║    codes in batch            ║  device  ║    device                    ║
+║  · Copy firmware per device  ║  shipped ║  · Register account          ║
+║  · Flash firmware to ESP32   ║          ║  · Set farm location on map  ║
+║  · Ship physical device      ║          ║  · Grant permissions         ║
+║                              ║          ║                              ║
+╠══════════════════════════════╣          ╠══════════════════════════════╣
+║                              ║          ║                              ║
+║  MONITORING                  ║          ║  DAILY USE                   ║
+║  ──────────                  ║          ║  ─────────                   ║
+║  · View all farmers'         ║          ║  · Check live sensor tiles   ║
+║    profiles, farms, crops    ║          ║    (soil, pH, temp, humidity)║
+║  · View device status        ║◀ ─ ─ ─ ─║  · Monitor device online     ║
+║    (claimed / available /    ║  data in ║    status                    ║
+║     inactive)                ║ Firestore║  · Read weather forecast     ║
+║  · Analytics: sensor graphs  ║          ║  · Review notification inbox ║
+║    per device & time range   ║          ║                              ║
+║                              ║          ║                              ║
+╠══════════════════════════════╣          ╠══════════════════════════════╣
+║                              ║          ║                              ║
+║  NOTIFICATIONS               ║          ║  ALERTS RECEIVED             ║
+║  ─────────────               ║          ║  ───────────────             ║
+║  · Send immediate alert to   ║─────────▶║  · FCM push notification     ║
+║    all users or one farmer   ║   FCM +  ║    appears on phone          ║
+║  · Schedule future alerts    ║ Firestore║  · Notification inbox        ║
+║  · Use quick templates       ║          ║    (tabbed: All / Critical / ║
+║    (maintenance, downtime)   ║          ║     Devices / Weather / etc) ║
+║                              ║          ║  · Swipe to archive          ║
+║                              ║          ║                              ║
+╠══════════════════════════════╣          ╠══════════════════════════════╣
+║                              ║          ║                              ║
+║  SUPPORT                     ║          ║  SUPPORT                     ║
+║  ───────                     ║          ║  ───────                     ║
+║  · See all open tickets      ║          ║  · Create support ticket     ║
+║    with device + crop info   ║◀────────▶║    (device auto-attached)    ║
+║  · Reply in real-time chat   ║  live    ║  · Chat with admin in        ║
+║  · Mark resolved / reopen    ║  chat    ║    real time                 ║
+║                              ║          ║  · See resolved status       ║
+║                              ║          ║                              ║
+╠══════════════════════════════╣          ╠══════════════════════════════╣
+║                              ║          ║                              ║
+║  PLATFORM SETTINGS           ║          ║  AI & AUTOMATION             ║
+║  ─────────────────           ║          ║  ────────────────            ║
+║  · Edit global crop          ║─────────▶║  · AI Advisor reads global   ║
+║    thresholds (soil, pH,     ║  shared  ║    thresholds per crop type  ║
+║    temp, humidity min/max)   ║ Firestore║  · Apply thresholds to       ║
+║  · Deactivate defective /    ║          ║    irrigation auto-mode      ║
+║    lost devices              ║          ║  · Manual or auto pump       ║
+║  · Export database backup    ║          ║    control via RTDB command  ║
+║                              ║          ║                              ║
+╚══════════════════════════════╝          ╚══════════════════════════════╝
+```
+
+### Shared Firebase Layer
+
+```
+                        FIREBASE
+          ┌──────────────────────────────────┐
+          │                                  │
+          │  Firestore                        │
+          │  ├─ users/          ◀── admin reads, farmer writes profile  │
+          │  ├─ devices/        ◀── admin creates, farmer claims        │
+          │  ├─ crops/          ◀── farmer creates, admin reads         │
+          │  ├─ notifications/  ◀── admin writes, farmer reads          │
+          │  ├─ support_tickets/◀── farmer creates, admin replies       │
+          │  └─ crop_thresholds/◀── admin edits, AI advisor reads       │
+          │                                  │
+          │  Realtime Database                │
+          │  └─ sensors/{deviceId}/  ◀── ESP32 writes, farmer reads    │
+          │       └─ history/        ◀── ESP32 writes, admin reads      │
+          │                                  │
+          │  FCM                              │
+          │  └─ push tokens       ◀── admin triggers, farmer receives  │
+          └──────────────────────────────────┘
+```
+
+---
+
+## System Flow
+
+### Farmer Journey
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  ONBOARDING                                                          │
+│                                                                      │
+│  Download App → Register → Allow Permissions → View Onboarding      │
+│       └─ Enter AGR-XXXX-XXXX code (printed on ESP32 device)         │
+│            └─ Device claimed → Farm location pinned on map           │
+│                 └─ Dashboard unlocked                                │
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │
+┌──────────────────────────────▼──────────────────────────────────────┐
+│  DAILY MONITORING                                                    │
+│                                                                      │
+│  Open App                                                            │
+│    ├─ Dashboard                                                      │
+│    │    ├─ Soil Moisture · pH · Temperature · Humidity · Water Level │
+│    │    ├─ Device online/offline status                              │
+│    │    ├─ Weather widget (current + hourly)                         │
+│    │    └─ Pump quick-action button                                  │
+│    │                                                                 │
+│    ├─ Sensors Tab                                                    │
+│    │    └─ Full sensor cards + historical graph per reading type     │
+│    │                                                                 │
+│    └─ Push Notifications (FCM)                                       │
+│         ├─ Sensor breach (soil too dry / pH out of range)           │
+│         ├─ Device went offline                                       │
+│         ├─ Pump running too long                                     │
+│         └─ Extreme weather alert                                     │
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │
+┌──────────────────────────────▼──────────────────────────────────────┐
+│  IRRIGATION CONTROL                                                  │
+│                                                                      │
+│  Irrigation Tab                                                      │
+│    ├─ Manual Mode                                                    │
+│    │    └─ Tap pump button → command written to RTDB                 │
+│    │         └─ ESP32 reads command → activates/deactivates pump     │
+│    │                                                                 │
+│    └─ Auto Mode                                                      │
+│         └─ Set soil_min / soil_max thresholds (from AI or manual)   │
+│              └─ ESP32 checks thresholds → triggers pump autonomously │
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │
+┌──────────────────────────────▼──────────────────────────────────────┐
+│  AI CROP ADVISOR                                                     │
+│                                                                      │
+│  AI Assistant Tab                                                    │
+│    ├─ View crop-specific thresholds (soil, pH, temp, humidity)       │
+│    ├─ Tap "Apply to Irrigation" → thresholds written to RTDB        │
+│    └─ Open AI Chat                                                   │
+│         ├─ Tap suggested question chip (crop-specific presets)       │
+│         │    └─ Live sensor context injected → Claude responds       │
+│         └─ Type custom question → markdown reply rendered            │
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │
+┌──────────────────────────────▼──────────────────────────────────────┐
+│  SUPPORT                                                             │
+│                                                                      │
+│  More → Support                                                      │
+│    └─ Create Ticket (device auto-attached)                           │
+│         └─ Real-time chat with admin                                 │
+│              └─ Admin marks resolved → input locked                  │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Admin → Farmer Device Flow
+
+```
+ADMIN PANEL                              FARMER APP
+─────────────────────────────────────────────────────────────
+1. Generate AGR codes (batch up to 50)
+   └─ Saved to Firestore devices/
+        status: "available"
+        unique_code: "AGR-XXXX-XXXX"
+        
+2. Copy Firmware per device
+   └─ #define DEVICE_ID auto-filled       
+        └─ Flash to ESP32
+             └─ ESP32 pushes to
+                  sensors/{DEVICE_ID}    
+                                         3. Farmer enters AGR-XXXX-XXXX
+                                              └─ App queries Firestore
+                                                   └─ Gets doc ID → RTDB key
+                                                        └─ Listens: sensors/{docId}
+                                                             └─ Live data streams in
+
+4. Admin can deactivate device
+   └─ status: "inactive"
+        └─ Blocks future claiming
+             (does not affect live running devices)
+```
+
+---
+
 ## Screen Map
 
 | Tab | Screens |
