@@ -1099,7 +1099,7 @@ class _SuccessCelebrationDialogState extends State<_SuccessCelebrationDialog>
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '${widget.cropType} plot is now linked to\n${widget.deviceCode}',
+                  '${widget.cropType} plot is now linked to ${widget.deviceCode}',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
@@ -1120,12 +1120,14 @@ class _SuccessCelebrationDialogState extends State<_SuccessCelebrationDialog>
                     children: [
                       const Icon(Icons.sensors_rounded, color: AppColors.primary, size: 16),
                       const SizedBox(width: 8),
-                      Text(
-                        'Launching your dashboard...',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: ThemeColors.textPrimary(context),
-                          fontWeight: FontWeight.w500,
+                      Flexible(
+                        child: Text(
+                          'Launching your dashboard...',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: ThemeColors.textPrimary(context),
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ],
