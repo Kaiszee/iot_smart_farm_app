@@ -61,6 +61,9 @@ dependencies:
   # 🔊 Sound Effects
   audioplayers: ^6.1.0
 
+  # 📷 QR Code Scanner
+  mobile_scanner: ^5.2.3
+
 
 dev_dependencies:
   flutter_test:

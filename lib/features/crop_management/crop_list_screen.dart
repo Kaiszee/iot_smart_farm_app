@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/app_localizations.dart';
 import '../../core/theme.dart';
@@ -541,6 +542,49 @@ class _CropListScreenState extends State<CropListScreen> with SingleTickerProvid
 
           const SizedBox(height: 16),
 
+          // OR divider + Scan QR button
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              children: [
+                Expanded(child: Divider(color: ThemeColors.border(context), thickness: 1)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'OR',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: ThemeColors.textSecondary(context).withOpacity(0.4),
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ),
+                Expanded(child: Divider(color: ThemeColors.border(context), thickness: 1)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: OutlinedButton.icon(
+                onPressed: _codeLoading ? null : _scanQrCode,
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                label: const Text('Scan QR Code', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  side: BorderSide(color: AppColors.primary.withOpacity(0.5)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
           // Connect button
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -584,6 +628,18 @@ class _CropListScreenState extends State<CropListScreen> with SingleTickerProvid
         ],
       ),
     );
+  }
+
+  Future<void> _scanQrCode() async {
+    final code = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const _QrScannerScreen()),
+    );
+    if (code != null && mounted) {
+      _codeController.text = code;
+      setState(() => _codeError = null);
+      _connectFromInlineEntry();
+    }
   }
 
   Future<void> _connectFromInlineEntry() async {
@@ -1034,6 +1090,29 @@ class _CropListScreenState extends State<CropListScreen> with SingleTickerProvid
               child: Text(
                 'Cancel',
                 style: TextStyle(color: ThemeColors.textSecondary(context).withOpacity(0.5)),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: loading
+                  ? null
+                  : () async {
+                      Navigator.pop(ctx);
+                      final code = await Navigator.push<String>(
+                        context,
+                        MaterialPageRoute(builder: (_) => const _QrScannerScreen()),
+                      );
+                      if (code != null && mounted) {
+                        _codeController.text = code;
+                        setState(() => _codeError = null);
+                        _connectFromInlineEntry();
+                      }
+                    },
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
+              label: const Text('Scan QR'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                side: BorderSide(color: AppColors.primary.withOpacity(0.5)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
             ),
             ElevatedButton(
@@ -1617,6 +1696,113 @@ class _AgrcodeFormatter extends TextInputFormatter {
     return TextEditingValue(
       text: formatted,
       selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
+/// ---------------------------------------------------------------
+/// QR SCANNER SCREEN
+/// Full-screen camera scanner. Returns the AGR-XXXX-XXXX code
+/// string on successful scan, or null if cancelled.
+/// ---------------------------------------------------------------
+class _QrScannerScreen extends StatefulWidget {
+  const _QrScannerScreen();
+
+  @override
+  State<_QrScannerScreen> createState() => _QrScannerScreenState();
+}
+
+class _QrScannerScreenState extends State<_QrScannerScreen> {
+  bool _scanned = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: const Text(
+          'Scan Device QR Code',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      body: Stack(
+        children: [
+          // Camera feed
+          MobileScanner(
+            onDetect: (BarcodeCapture capture) {
+              if (_scanned) return;
+              final rawValue = capture.barcodes.firstOrNull?.rawValue;
+              if (rawValue != null &&
+                  RegExp(r'^AGR-[A-Z0-9]{4}-[A-Z0-9]{4}$').hasMatch(rawValue)) {
+                _scanned = true;
+                Navigator.pop(context, rawValue);
+              }
+            },
+          ),
+
+          // Scan frame overlay
+          Center(
+            child: Container(
+              width: 240,
+              height: 240,
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.primary, width: 2.5),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Stack(
+                children: [
+                  // Corner accents
+                  ...[ [0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0] ].map((pos) {
+                    return Align(
+                      alignment: Alignment(pos[0] == 0 ? -1 : 1, pos[1] == 0 ? -1 : 1),
+                      child: Container(
+                        width: 24, height: 24,
+                        decoration: BoxDecoration(
+                          border: Border(
+                            top: pos[1] == 0 ? BorderSide(color: AppColors.primary, width: 3) : BorderSide.none,
+                            bottom: pos[1] == 1 ? BorderSide(color: AppColors.primary, width: 3) : BorderSide.none,
+                            left: pos[0] == 0 ? BorderSide(color: AppColors.primary, width: 3) : BorderSide.none,
+                            right: pos[0] == 1 ? BorderSide(color: AppColors.primary, width: 3) : BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+
+          // Hint text
+          Positioned(
+            bottom: 80,
+            left: 0,
+            right: 0,
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Point at the QR code on your device packaging',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
